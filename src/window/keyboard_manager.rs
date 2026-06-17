@@ -231,7 +231,6 @@ impl KeyboardManager {
         // But in combination with other characters, such as <M-S-$> they are not,
         // so we don't want to send shift when that's the case.
         let state = self.modifiers.state();
-        let include_shift = is_special || (state.control_key() && is_ascii_alphabetic_char(text));
 
         #[cfg(target_os = "macos")]
         let have_meta = self.meta_is_pressed || is_special && state.alt_key(); // e.g. non-meta 'option' with <F1> yeilds <M-F1>
@@ -239,11 +238,40 @@ impl KeyboardManager {
         #[cfg(not(target_os = "macos"))]
         let have_meta = self.meta_is_pressed;
 
+        #[cfg(target_os = "macos")]
+        let command_is_ctrl = self.settings.get::<WindowSettings>().input_macos_command_key_is_ctrl;
+
+        #[cfg(not(target_os = "macos"))]
+        let command_is_ctrl = false;
+
+        Self::format_modifier_string_from_flags(
+            text,
+            is_special,
+            state.shift_key(),
+            state.control_key(),
+            have_meta,
+            state.super_key(),
+            command_is_ctrl,
+        )
+    }
+
+    fn format_modifier_string_from_flags(
+        text: &str,
+        is_special: bool,
+        shift_key: bool,
+        control_key: bool,
+        meta_key: bool,
+        super_key: bool,
+        command_is_ctrl: bool,
+    ) -> String {
+        let control_key = control_key || (command_is_ctrl && super_key);
+        let super_key = super_key && !command_is_ctrl;
+        let include_shift = is_special || (control_key && is_ascii_alphabetic_char(text));
         let mut ret = String::new();
-        (state.shift_key() && include_shift).then(|| ret += "S-");
-        state.control_key().then(|| ret += "C-");
-        (have_meta).then(|| ret += "M-");
-        state.super_key().then(|| ret += "D-");
+        (shift_key && include_shift).then(|| ret += "S-");
+        control_key.then(|| ret += "C-");
+        meta_key.then(|| ret += "M-");
+        super_key.then(|| ret += "D-");
         ret
     }
 }
@@ -372,3 +400,48 @@ fn get_special_key(key_event: &KeyEvent) -> Option<&str> {
 // avoid confusing users who have a post-2017 keyboard and are not aware of this
 // history, it is probably best to refer to this physical key as the 'option'
 // key, and not as the 'alt' key.
+
+#[cfg(test)]
+mod tests {
+    use super::KeyboardManager;
+
+    #[test]
+    fn format_modifier_string_keeps_command_as_d_by_default() {
+        assert_eq!(
+            KeyboardManager::format_modifier_string_from_flags(
+                "x", false, false, false, false, true, false,
+            ),
+            "D-"
+        );
+    }
+
+    #[test]
+    fn format_modifier_string_can_treat_command_as_control() {
+        assert_eq!(
+            KeyboardManager::format_modifier_string_from_flags(
+                "x", false, false, false, false, true, true,
+            ),
+            "C-"
+        );
+    }
+
+    #[test]
+    fn format_modifier_string_deduplicates_control_and_command_as_control() {
+        assert_eq!(
+            KeyboardManager::format_modifier_string_from_flags(
+                "x", false, false, true, false, true, true,
+            ),
+            "C-"
+        );
+    }
+
+    #[test]
+    fn format_modifier_string_keeps_meta_with_command_as_control() {
+        assert_eq!(
+            KeyboardManager::format_modifier_string_from_flags(
+                "x", false, false, false, true, true, true,
+            ),
+            "C-M-"
+        );
+    }
+}
