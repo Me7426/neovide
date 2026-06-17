@@ -43,6 +43,8 @@ pub struct WindowSettings {
     #[cfg(target_os = "macos")]
     pub input_macos_option_key_is_meta: platform::OptionAsMeta,
     #[cfg(target_os = "macos")]
+    pub input_macos_command_key_is_ctrl: bool,
+    #[cfg(target_os = "macos")]
     pub macos_simple_fullscreen: bool,
     #[cfg(target_os = "macos")]
     pub system_scrollbar: bool,
@@ -94,6 +96,8 @@ impl Default for WindowSettings {
             input_macos_alt_is_meta: false,
             #[cfg(target_os = "macos")]
             input_macos_option_key_is_meta: platform::OptionAsMeta::None,
+            #[cfg(target_os = "macos")]
+            input_macos_command_key_is_ctrl: false,
             #[cfg(target_os = "macos")]
             macos_simple_fullscreen: false,
             #[cfg(target_os = "macos")]
