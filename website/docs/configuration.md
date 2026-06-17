@@ -874,6 +874,23 @@ vim.g.neovide_input_macos_option_key_is_meta = 'only_left'
 Interprets <kbd>Alt</kbd> + <kbd>whatever</kbd> actually as `<M-whatever>`, instead of sending the
 actual special character to Neovim.
 
+#### macOS Command Key is Ctrl
+
+VimScript:
+
+```vim
+let g:neovide_input_macos_command_key_is_ctrl = v:true
+```
+
+Lua:
+
+```lua
+vim.g.neovide_input_macos_command_key_is_ctrl = true
+```
+
+When enabled, Neovide sends <kbd>Command</kbd> key combinations to Neovim as `<C-...>` instead of
+`<D-...>`.
+
 #### IME
 
 VimScript:
