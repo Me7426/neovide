@@ -332,7 +332,7 @@ impl CursorVfx for ParticleTrail {
                 let particle_count = f_particle_count as usize;
                 self.count_reminder = f_particle_count - particle_count as f32;
 
-                let prev_p = self.previous_cursor_dest;
+                let prev_pos = self.previous_cursor_dest;
 
                 for i in 0..particle_count {
                     let t = ((i + 1) as f32) / (particle_count as f32);
@@ -360,9 +360,9 @@ impl CursorVfx for ParticleTrail {
 
                     // Distribute particles along the travel distance
                     let pos = match self.trail_mode {
-                        TrailMode::Railgun => prev_p + travel * t,
+                        TrailMode::Railgun => prev_pos + travel * t,
                         TrailMode::PixieDust | TrailMode::Torpedo => {
-                            prev_p
+                            prev_pos
                                 + travel * self.rng.next_f32()
                                 + PixelVec::new(0.0, cursor_dimensions.height * 0.5)
                         }
@@ -425,14 +425,14 @@ impl CursorVfx for ParticleTrail {
         paint.set_blend_mode(BlendMode::SrcOver);
 
         self.particles.iter().for_each(|particle| {
-            let lifetime = particle.lifetime / settings.vfx_particle_lifetime;
-            let alpha = (lifetime * settings.vfx_opacity) as u8;
+            let life_ratio = particle.lifetime / settings.vfx_particle_lifetime;
+            let alpha = (life_ratio * settings.vfx_opacity) as u8;
             let color =
                 Color::from_argb(alpha, particle.color.r(), particle.color.g(), particle.color.b());
             paint.set_color(color);
 
             let radius = match self.trail_mode {
-                TrailMode::Torpedo | TrailMode::Railgun => font_dimensions.width * 0.5 * lifetime,
+                TrailMode::Torpedo | TrailMode::Railgun => font_dimensions.width * 0.5 * life_ratio,
                 TrailMode::PixieDust => font_dimensions.width * 0.2,
             };
 
