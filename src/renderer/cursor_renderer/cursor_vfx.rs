@@ -324,43 +324,47 @@ impl CursorVfx for ParticleTrail {
                 for i in 0..particle_count {
                     let t = ((i + 1) as f32) / (particle_count as f32);
 
-                    let speed = match self.trail_mode {
+                    let (pos, speed, rotation_speed, color) = match self.trail_mode {
                         TrailMode::Railgun => {
                             let phase = t / std::f32::consts::PI
                                 * settings.vfx_particle_phase
                                 * (travel_distance / cursor_dimensions.height);
-                            PixelVec::new(phase.sin(), phase.cos())
+                            let speed = PixelVec::new(phase.sin(), phase.cos())
                                 * 2.0
-                                * settings.vfx_particle_speed
+                                * settings.vfx_particle_speed;
+                            let pos = prev_pos + travel * t;
+                            let rotation_speed = std::f32::consts::PI * settings.vfx_particle_curl;
+                            let color = base_color;
+
+                            (pos, speed, rotation_speed, color)
                         }
                         TrailMode::Torpedo => {
                             let travel_dir = travel.normalize();
                             let particle_dir = self.rng.rand_dir_normalized() - travel_dir * 1.5;
-                            particle_dir.normalize() * settings.vfx_particle_speed
+                            let speed = particle_dir.normalize() * settings.vfx_particle_speed;
+                            let pos = prev_pos
+                                + travel * self.rng.next_f32()
+                                + PixelVec::new(0.0, cursor_dimensions.height * 0.5);
+                            let rotation_speed = (self.rng.next_f32() - 0.5)
+                                * std::f32::consts::FRAC_PI_2
+                                * settings.vfx_particle_curl;
+                            let color = base_color;
+
+                            (pos, speed, rotation_speed, color)
                         }
                         TrailMode::PixieDust => {
                             let base_dir = self.rng.rand_dir_normalized();
                             let dir = PixelVec::new(base_dir.x * 0.5, 0.4 + base_dir.y.abs());
-                            dir * 3.0 * settings.vfx_particle_speed
-                        }
-                    };
-
-                    // Distribute particles along the travel distance
-                    let pos = match self.trail_mode {
-                        TrailMode::Railgun => prev_pos + travel * t,
-                        TrailMode::PixieDust | TrailMode::Torpedo => {
-                            prev_pos
+                            let speed = dir * 3.0 * settings.vfx_particle_speed;
+                            let pos = prev_pos
                                 + travel * self.rng.next_f32()
-                                + PixelVec::new(0.0, cursor_dimensions.height * 0.5)
-                        }
-                    };
-
-                    let rotation_speed = match self.trail_mode {
-                        TrailMode::Railgun => std::f32::consts::PI * settings.vfx_particle_curl,
-                        TrailMode::PixieDust | TrailMode::Torpedo => {
-                            (self.rng.next_f32() - 0.5)
+                                + PixelVec::new(0.0, cursor_dimensions.height * 0.5);
+                            let rotation_speed = (self.rng.next_f32() - 0.5)
                                 * std::f32::consts::FRAC_PI_2
-                                * settings.vfx_particle_curl
+                                * settings.vfx_particle_curl;
+                            let color = base_color;
+
+                            (pos, speed, rotation_speed, color)
                         }
                     };
 
@@ -369,7 +373,8 @@ impl CursorVfx for ParticleTrail {
                         speed,
                         rotation_speed,
                         t * settings.vfx_particle_lifetime,
-                        base_color,
+                        // base_color,
+                        color,
                     );
                 }
             }
