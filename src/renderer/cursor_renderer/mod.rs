@@ -382,60 +382,59 @@ impl CursorRenderer {
 
         let character = self.cursor.grid_cell.0.clone();
 
-        if !(self.cursor.enabled && render) {
-            return;
-        }
-        // Draw Background
-        let background_color = self
-            .cursor
-            .background(&grid_renderer.default_style.colors, settings.cell_color_fallback)
-            .to_color()
-            .with_a((opacity * alpha) as u8);
-        paint.set_color(background_color);
+        if self.cursor.enabled && render {
+            // Draw Background
+            let background_color = self
+                .cursor
+                .background(&grid_renderer.default_style.colors, settings.cell_color_fallback)
+                .to_color()
+                .with_a((opacity * alpha) as u8);
+            paint.set_color(background_color);
 
-        let path = if self.window_has_focus || self.cursor.shape != CursorShape::Block {
-            self.draw_rectangle(canvas, &paint)
-        } else {
-            let outline_width = settings.unfocused_outline_width * grid_renderer.em_size;
-            self.draw_rectangular_outline(canvas, &paint, outline_width)
-        };
+            let path = if self.window_has_focus || self.cursor.shape != CursorShape::Block {
+                self.draw_rectangle(canvas, &paint)
+            } else {
+                let outline_width = settings.unfocused_outline_width * grid_renderer.em_size;
+                self.draw_rectangular_outline(canvas, &paint, outline_width)
+            };
 
-        // Draw foreground
-        let foreground_color = self
-            .cursor
-            .foreground(&grid_renderer.default_style.colors, settings.cell_color_fallback)
-            .to_color()
-            .with_a((opacity * alpha) as u8);
-        paint.set_color(foreground_color);
+            // Draw foreground
+            let foreground_color = self
+                .cursor
+                .foreground(&grid_renderer.default_style.colors, settings.cell_color_fallback)
+                .to_color()
+                .with_a((opacity * alpha) as u8);
+            paint.set_color(foreground_color);
 
-        canvas.save();
-        canvas.clip_path(&path, None, Some(false));
+            canvas.save();
+            canvas.clip_path(&path, None, Some(false));
 
-        let baseline_offset = grid_renderer.shaper.baseline_offset();
-        let style = &self.cursor.grid_cell.1;
-        let coarse_style = style.as_ref().map(|style| style.into()).unwrap_or_default();
+            let baseline_offset = grid_renderer.shaper.baseline_offset();
+            let style = &self.cursor.grid_cell.1;
+            let coarse_style = style.as_ref().map(|style| style.into()).unwrap_or_default();
 
-        let box_char_drawn = grid_renderer.box_char_renderer.draw_glyph(
-            &character,
-            canvas,
-            PixelRect::from_origin_and_size(
-                self.destination,
-                GridSize::new(1, 1) * grid_renderer.grid_scale,
-            ),
-            foreground_color,
-            PixelPos::default(),
-        );
-        if !box_char_drawn {
-            let pos = (self.destination.x, self.destination.y + baseline_offset);
-            let blobs = &grid_renderer
-                .shaper
-                .shape_cached(Word::new(&character, &[character.len() as u8]), coarse_style);
-            for blob in blobs.iter() {
-                canvas.draw_text_blob(blob, pos, &paint);
+            let box_char_drawn = grid_renderer.box_char_renderer.draw_glyph(
+                &character,
+                canvas,
+                PixelRect::from_origin_and_size(
+                    self.destination,
+                    GridSize::new(1, 1) * grid_renderer.grid_scale,
+                ),
+                foreground_color,
+                PixelPos::default(),
+            );
+            if !box_char_drawn {
+                let pos = (self.destination.x, self.destination.y + baseline_offset);
+                let blobs = &grid_renderer
+                    .shaper
+                    .shape_cached(Word::new(&character, &[character.len() as u8]), coarse_style);
+                for blob in blobs.iter() {
+                    canvas.draw_text_blob(blob, pos, &paint);
+                }
             }
-        }
 
-        canvas.restore();
+            canvas.restore();
+        }
 
         for vfx in self.cursor_vfxs.iter() {
             vfx.render(&settings, canvas, grid_renderer, &self.cursor);
@@ -449,14 +448,20 @@ impl CursorRenderer {
         dt: f32,
     ) -> bool {
         tracy_zone!("cursor_animate");
-        if !self.cursor.enabled {
-            return false;
-        }
         let settings = self.settings.get::<CursorSettings>();
 
         if settings.vfx_mode != self.previous_vfx_mode {
             self.cursor_vfxs = cursor_vfx::new_cursor_vfxs(&settings.vfx_mode);
             self.previous_vfx_mode = settings.vfx_mode.clone();
+        }
+
+        if !self.cursor.enabled {
+            let mut vfx_animating = false;
+            for vfx in self.cursor_vfxs.iter_mut() {
+                vfx_animating |= vfx.update_hidden(&settings, dt);
+            }
+            tracy_plot!("cursor animating", vfx_animating as u8 as f64);
+            return vfx_animating;
         }
 
         let mut cursor_width = grid_renderer.grid_scale.width();
