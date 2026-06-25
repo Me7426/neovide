@@ -44,6 +44,7 @@ pub enum TrailMode {
     Railgun,
     Torpedo,
     PixieDust,
+    FairyDust,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -66,6 +67,7 @@ impl ParseFromValue for VfxMode {
                 "railgun" => VfxMode::Trail(TrailMode::Railgun),
                 "torpedo" => VfxMode::Trail(TrailMode::Torpedo),
                 "pixiedust" => VfxMode::Trail(TrailMode::PixieDust),
+                "fairydust" => VfxMode::Trail(TrailMode::FairyDust),
                 "" => VfxMode::Disabled,
                 value => {
                     error!("Expected a VfxMode name, but received {value:?}");
@@ -110,6 +112,7 @@ impl From<VfxMode> for Value {
             VfxMode::Trail(TrailMode::Railgun) => Value::from("railgun"),
             VfxMode::Trail(TrailMode::Torpedo) => Value::from("torpedo"),
             VfxMode::Trail(TrailMode::PixieDust) => Value::from("pixiedust"),
+            VfxMode::Trail(TrailMode::FairyDust) => Value::from("fairydust"),
             VfxMode::Disabled => Value::from(""),
         }
     }
@@ -324,9 +327,15 @@ impl CursorVfx for ParticleTrail {
                 let travel = current_cursor_dest - self.previous_cursor_dest;
                 let travel_distance = travel.length();
 
+                let particle_multiplier = match self.trail_mode {
+                    TrailMode::Railgun | TrailMode::Torpedo | TrailMode::PixieDust => 1.0,
+                    TrailMode::FairyDust => 6.0,
+                };
+
                 // Increase amount of particles when cursor travels further
-                let f_particle_count = ((travel_distance / cursor_dimensions.height)
+                let f_particle_count = (((travel_distance / cursor_dimensions.height)
                     * settings.vfx_particle_density)
+                    * particle_multiplier)
                     + self.count_reminder;
 
                 let particle_count = f_particle_count as usize;
@@ -376,6 +385,26 @@ impl CursorVfx for ParticleTrail {
                                 * std::f32::consts::FRAC_PI_2
                                 * settings.vfx_particle_curl;
                             let color = base_color;
+
+                            (pos, speed, rotation_speed, color)
+                        }
+                        TrailMode::FairyDust => {
+                            let base_dir = self.rng.rand_dir_normalized();
+                            let dir = PixelVec::new(base_dir.x * 0.5, 0.4 + base_dir.y.abs());
+                            let speed = dir * 3.0 * settings.vfx_particle_speed;
+                            let pos = prev_pos
+                                + travel * self.rng.next_f32()
+                                + PixelVec::new(0.0, cursor_dimensions.height * 0.5);
+                            let rotation_speed = (self.rng.next_f32() - 0.5)
+                                * std::f32::consts::FRAC_PI_2
+                                * settings.vfx_particle_curl;
+                            let color = {
+                                // let hue = self.rng.next_f32() * 360.0; // 随机色
+                                let hue = 180.0 + self.rng.next_f32() * 120.0; // 青蓝紫
+                                // let hue = 60.0 + self.rng.next_f32() * 180.0; // 紫粉
+
+                                hsv_to_rgb(hue, 0.9, 1.0)
+                            };
 
                             (pos, speed, rotation_speed, color)
                         }
@@ -430,8 +459,20 @@ impl CursorVfx for ParticleTrail {
         paint.set_blend_mode(BlendMode::SrcOver);
 
         self.particles.iter().for_each(|particle| {
-            let life_ratio = particle.lifetime / settings.vfx_particle_lifetime;
-            let alpha = (life_ratio * settings.vfx_opacity) as u8;
+            let life_ratio = match self.trail_mode {
+                TrailMode::Railgun | TrailMode::Torpedo | TrailMode::PixieDust => {
+                    particle.lifetime / settings.vfx_particle_lifetime
+                }
+                TrailMode::FairyDust => {
+                    (particle.lifetime / settings.vfx_particle_lifetime).powf(2.5)
+                }
+            };
+            let alpha = match self.trail_mode {
+                TrailMode::Torpedo | TrailMode::Railgun | TrailMode::PixieDust => {
+                    life_ratio * settings.vfx_opacity
+                }
+                TrailMode::FairyDust => ease(ease_in_quad, settings.vfx_opacity, 0.0, life_ratio),
+            } as u8;
             let color =
                 Color::from_argb(alpha, particle.color.r(), particle.color.g(), particle.color.b());
             paint.set_color(color);
@@ -439,6 +480,7 @@ impl CursorVfx for ParticleTrail {
             let radius = match self.trail_mode {
                 TrailMode::Torpedo | TrailMode::Railgun => font_dimensions.width * 0.5 * life_ratio,
                 TrailMode::PixieDust => font_dimensions.width * 0.2,
+                TrailMode::FairyDust => font_dimensions.width * (0.08 + life_ratio * 0.3),
             };
 
             let hr = radius * 0.5;
@@ -448,7 +490,7 @@ impl CursorVfx for ParticleTrail {
                 TrailMode::Torpedo | TrailMode::Railgun => {
                     canvas.draw_oval(rect, &paint);
                 }
-                TrailMode::PixieDust => {
+                TrailMode::PixieDust | TrailMode::FairyDust => {
                     canvas.draw_rect(rect, &paint);
                 }
             }
@@ -523,4 +565,21 @@ fn rotate_vec(v: PixelVec<f32>, rot: f32) -> PixelVec<f32> {
     let cos = rot.cos();
 
     PixelVec::new(v.x * cos - v.y * sin, v.x * sin + v.y * cos)
+}
+
+fn hsv_to_rgb(h: f32, s: f32, v: f32) -> Color {
+    let c = v * s;
+    let x = c * (1.0 - (((h / 60.0) % 2.0) - 1.0).abs());
+    let m = v - c;
+
+    let (r, g, b) = match h {
+        h if h < 60.0 => (c, x, 0.0),
+        h if h < 120.0 => (x, c, 0.0),
+        h if h < 180.0 => (0.0, c, x),
+        h if h < 240.0 => (0.0, x, c),
+        h if h < 300.0 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+
+    Color::from_rgb(((r + m) * 255.0) as u8, ((g + m) * 255.0) as u8, ((b + m) * 255.0) as u8)
 }
