@@ -20,6 +20,7 @@ pub trait CursorVfx {
         immediate_movement: bool,
         dt: f32,
     ) -> bool;
+    fn update_hidden(&mut self, settings: &CursorSettings, dt: f32) -> bool;
     fn restart(&mut self, position: PixelPos<f32>);
     fn cursor_jumped(&mut self, position: PixelPos<f32>);
     fn render(
@@ -176,6 +177,15 @@ impl CursorVfx for PointHighlight {
         self.center_position = position;
     }
 
+    fn update_hidden(&mut self, settings: &CursorSettings, dt: f32) -> bool {
+        if settings.vfx_particle_highlight_lifetime > 0.0 {
+            self.t = (self.t + dt * (1.0 / settings.vfx_particle_highlight_lifetime)).min(1.0);
+        } else {
+            self.t = 1.0
+        }
+        self.t < 1.0
+    }
+
     fn cursor_jumped(&mut self, position: PixelPos<f32>) {
         self.restart(position);
     }
@@ -274,18 +284,8 @@ impl ParticleTrail {
         self.particles[idx] = self.particles[self.particles.len() - 1].clone();
         self.particles.pop();
     }
-}
 
-impl CursorVfx for ParticleTrail {
-    fn update(
-        &mut self,
-        settings: &CursorSettings,
-        base_color: Color,
-        current_cursor_dest: PixelPos<f32>,
-        cursor_dimensions: PixelSize<f32>,
-        immediate_movement: bool,
-        dt: f32,
-    ) -> bool {
+    fn update_existing_particles(&mut self, dt: f32) {
         // Update lifetimes and remove dead particles
         let mut i = 0;
         while i < self.particles.len() {
@@ -299,11 +299,24 @@ impl CursorVfx for ParticleTrail {
         }
 
         // Update particle positions
-        for i in 0..self.particles.len() {
-            let particle = &mut self.particles[i];
+        for particle in &mut self.particles {
             particle.pos += particle.speed * dt;
             particle.speed = rotate_vec(particle.speed, dt * particle.rotation_speed);
         }
+    }
+}
+
+impl CursorVfx for ParticleTrail {
+    fn update(
+        &mut self,
+        settings: &CursorSettings,
+        base_color: Color,
+        current_cursor_dest: PixelPos<f32>,
+        cursor_dimensions: PixelSize<f32>,
+        immediate_movement: bool,
+        dt: f32,
+    ) -> bool {
+        self.update_existing_particles(dt);
 
         // Spawn new particles
         if current_cursor_dest != self.previous_cursor_dest {
@@ -383,6 +396,11 @@ impl CursorVfx for ParticleTrail {
 
     fn restart(&mut self, _position: PixelPos<f32>) {
         self.count_reminder = 0.0;
+    }
+
+    fn update_hidden(&mut self, _settings: &CursorSettings, dt: f32) -> bool {
+        self.update_existing_particles(dt);
+        !self.particles.is_empty()
     }
 
     fn cursor_jumped(&mut self, _position: PixelPos<f32>) {}
