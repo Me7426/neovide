@@ -1,0 +1,158 @@
+name: Windows Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to draft, for example 0.17.0
+        required: true
+        type: string
+      target:
+        description: Full commit SHA for the release
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+ defaults:
+  run:
+    shell: bash
+
+jobs:
+  build-and-release:
+    name: Build and Release Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.target }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate release inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          git fetch --force --tags origin '+refs/heads/main:refs/remotes/origin/main'
+
+          if [[ ! "$TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::tag must match X.Y.Z without a leading v, got '$TAG'"
+            exit 1
+          fi
+
+          if [[ ! "$TARGET" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::target must be a full 40-character lowercase commit SHA"
+            exit 1
+          fi
+
+          if ! git cat-file -e "$TARGET^{commit}"; then
+            echo "::error::target '$TARGET' is not a commit in this repository"
+            exit 1
+          fi
+
+          if ! git merge-base --is-ancestor "$TARGET" origin/main; then
+            echo "::error::target '$TARGET' is not reachable from origin/main"
+            exit 1
+          fi
+
+          if ! git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "::error::tag '$TAG' does not exist. Push an annotated tag before running this workflow."
+            exit 1
+          fi
+
+          if [[ "$(git cat-file -t "refs/tags/$TAG")" != "tag" ]]; then
+            echo "::error::tag '$TAG' must be an annotated tag, not a lightweight tag"
+            exit 1
+          fi
+
+          tag_target="$(git rev-parse "$TAG^{commit}")"
+          if [[ "$tag_target" != "$TARGET" ]]; then
+            echo "::error::tag '$TAG' points at '$tag_target', not target '$TARGET'"
+            exit 1
+          fi
+
+          package_version="$(
+            git show "$TARGET:Cargo.toml" |
+              awk -F '"' '
+                /^\[package\]$/ { in_package = 1; next }
+                /^\[/ { in_package = 0 }
+                in_package && /^version = / && !found { print $2; found = 1 }
+              '
+          )"
+          if [[ "$package_version" != "$TAG" ]]; then
+            echo "::error::Cargo.toml package.version is '$package_version', expected '$TAG'"
+            exit 1
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::release '$TAG' already exists"
+            exit 1
+          fi
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+
+      - name: Install Cargo Binstall
+        uses: cargo-bins/cargo-binstall@main
+
+      - name: Enable Windows long paths
+        run: git config --system core.longpaths true
+
+      - name: Install Cargo Wix
+        run: cargo binstall -y cargo-wix
+
+      - name: Setup Ninja
+        uses: seanmiddleditch/gha-setup-ninja@v6
+
+      - name: Setup LLVM
+        uses: KyleMayes/install-llvm-action@v2
+        with:
+          version: "22.1.8"
+          directory: ${{ runner.temp }}/llvm-22.1.8
+          # LLVM 22 is not yet in the action download catalog.
+          force-url: https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.8/LLVM-22.1.8-win64.exe
+
+      - name: Install Neovim
+        uses: rhysd/action-setup-vim@v1
+        with:
+          neovim: true
+          version: v0.12.0
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build Windows release assets
+        env:
+          RUSTFLAGS: "-Ctarget-feature=+crt-static"
+          LLVM_HOME: ${{ env.LLVM_PATH }}
+          LIBCLANG_PATH: ${{ env.LLVM_PATH }}/bin
+        run: |
+          clang-cl --version
+          cargo wix --nocapture --output target/release/neovide.msi --package neovide
+          pwsh -Command 'Compress-Archive -Path "$env:GITHUB_WORKSPACE/target/release/neovide.exe" -DestinationPath "$env:GITHUB_WORKSPACE/target/release/neovide-windows-x86_64.zip" -Force'
+
+      - name: Create Windows draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          gh release create \
+            "$TAG" \
+            --draft \
+            --verify-tag \
+            --generate-notes \
+            --title "$TAG" \
+            target/release/neovide.msi \
+            target/release/neovide-windows-x86_64.zip
